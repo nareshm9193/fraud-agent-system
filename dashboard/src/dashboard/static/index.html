@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Fraud Detection · Dashboard</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><rect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%235046e5%22/><path d=%22M16 6l8 3v6c0 5-3.4 9-8 11-4.6-2-8-6-8-11V9z%22 fill=%22white%22/></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" width="26" height="26"><rect width="32" height="32" rx="7" fill="#5046e5"/><path d="M16 6l8 3v6c0 5-3.4 9-8 11-4.6-2-8-6-8-11V9z" fill="#fff"/></svg>
+      <span>Fraud Detection</span>
+    </div>
+    <nav>
+      <a href="#decision" data-page="decision" class="nav">
+        <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h6"/><circle cx="18" cy="16" r="3"/></svg>
+        <span><b>Decision API</b><small>Rules &amp; decisions</small></span>
+      </a>
+      <a href="#generator" data-page="generator" class="nav">
+        <svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/></svg>
+        <span><b>Fraud Data Generator</b><small>Synthetic payments</small></span>
+      </a>
+    </nav>
+    <div class="side-status" id="side-status"></div>
+    <div class="side-foot" id="side-foot"></div>
+  </aside>
+
+  <main>
+    <div class="static-banner hidden" id="static-banner"></div>
+
+    <!-- ======================= DECISION API ======================= -->
+    <section id="page-decision" class="page">
+      <header class="head">
+        <div>
+          <div class="eyebrow">Real-time path</div>
+          <h1>Decision API</h1>
+          <p>Every payment is checked against the live rule set and gets one of three outcomes, with the reasons.</p>
+        </div>
+        <div class="head-chips" id="head-chips"></div>
+      </header>
+
+      <div class="kpis" id="kpis"></div>
+
+      <div class="flow">
+        <div class="queue">
+          <div class="panel-title">Incoming transactions <span>select one to run it</span></div>
+          <div class="txn-list" id="examples"></div>
+          <details class="custom" id="builder">
+            <summary>Custom transaction</summary>
+            <div class="form">
+              <label>Amount <output id="amount-out">$50</output>
+                <input type="range" id="amount" min="0" max="100" value="40" /></label>
+              <label>Country <select id="country"></select></label>
+              <label>Channel <div class="seg" id="how"></div></label>
+              <label>Account age <output id="age-out">1 year</output>
+                <input type="range" id="age" min="0" max="100" value="60" /></label>
+              <button class="btn primary" id="check-own">Run transaction</button>
+            </div>
+          </details>
+          <div class="panel-title small">Recent decisions</div>
+          <div class="history" id="history"><div class="empty">No decisions yet.</div></div>
+        </div>
+
+        <div class="pipeline" id="pipeline">
+          <div class="placeholder" id="pipeline-empty">
+            <div class="ph-card"></div><div class="ph-line"></div><div class="ph-card tall"></div>
+            <p>Select a transaction on the left to see how it is decided.</p>
+          </div>
+          <div class="hidden" id="pipeline-body">
+            <div class="card">
+              <div class="card-head">Transaction <span id="txn-id"></span></div>
+              <div class="card-body"><div class="fields" id="txn-fields"></div></div>
+            </div>
+            <div class="connector"><i></i></div>
+            <div class="card">
+              <div class="card-head">Rules &amp; Checks <span id="rules-summary"></span></div>
+              <div class="card-body"><div class="checks" id="checks"></div></div>
+            </div>
+            <div class="connector"><i></i></div>
+            <div class="card" id="result-card">
+              <div class="card-head">Decision <span id="decision-meta"></span></div>
+              <div class="card-body">
+                <div class="outcomes" id="outcomes"></div>
+                <div class="policy" id="policy"></div>
+                <ul class="reasons" id="reasons"></ul>
+                <div class="score-row" id="score-row"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-head">Case timeline <span>append-only decision log</span></div>
+          <div class="card-body">
+            <p class="muted" id="case-hint">Run a transaction, then record what happened to it.</p>
+            <div class="actions" id="case-actions">
+              <button class="btn" data-outcome="succeeded">Payment settled</button>
+              <button class="btn" data-outcome="charged_back">Chargeback</button>
+              <button class="btn" data-label="fraud">Label fraud</button>
+              <button class="btn" data-label="legit">Label legitimate</button>
+            </div>
+            <div class="timeline" id="story"></div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head">Resilience <span>feature store outage</span></div>
+          <div class="card-body">
+            <div class="toggle-row">
+              <div>
+                <b>Real-time feature store</b>
+                <p class="muted">Recent activity per card, device and account. Rules R005 to R007 depend on it.</p>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="memory-switch" checked />
+                <span class="slider"></span>
+              </label>
+            </div>
+            <div class="note" id="memory-help"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" id="rules-card">
+        <div class="card-head">Rule set <span id="rules-sub"></span></div>
+        <div class="card-body">
+          <table class="rules-table">
+            <thead><tr><th>ID</th><th>Rule</th><th>Condition</th><th>Action</th><th>Mode</th><th>Owner</th><th class="num">Hits</th></tr></thead>
+            <tbody id="rules"></tbody>
+          </table>
+          <div class="row-between">
+            <p class="muted">Rules are a JSON decision table, so they change without a deploy. A bad upload is refused and the running version stays live.</p>
+            <button class="btn" id="try-broken">Upload a rule set with a typo</button>
+          </div>
+          <div id="broken-result"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================= GENERATOR ======================= -->
+    <section id="page-generator" class="page">
+      <header class="head">
+        <div>
+          <div class="eyebrow">Training &amp; test data</div>
+          <h1>Fraud Data Generator</h1>
+          <p>Synthetic customers and payments with known fraud injected, so every payment is labelled. Same seed, same data.</p>
+        </div>
+      </header>
+
+      <div class="card">
+        <div class="card-head">Scenario</div>
+        <div class="card-body">
+          <div class="form cols">
+            <label>Customers <output id="shoppers-out">2,000</output>
+              <input type="range" id="shoppers" min="100" max="5000" step="100" value="2000" /></label>
+            <label>Days <output id="days-out">60</output>
+              <input type="range" id="days" min="7" max="90" value="60" /></label>
+            <label>Seed
+              <div class="seed"><input type="number" id="lucky" value="42" min="0" max="999999" /><button class="btn" id="roll">Random</button></div></label>
+          </div>
+          <div class="field-label">Fraud patterns</div>
+          <div class="tricks" id="tricks"></div>
+          <button class="btn primary" id="make">Generate dataset</button>
+        </div>
+      </div>
+
+      <div class="hidden" id="gen-result-card">
+        <div class="kpis" id="gen-kpis"></div>
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-head">Fraud prevalence <span id="prev-sub"></span></div>
+            <div class="card-body"><div class="dots" id="dots"></div><p class="muted" id="dots-note"></p></div>
+          </div>
+          <div class="card">
+            <div class="card-head">Fraud by pattern</div>
+            <div class="card-body"><div class="bars" id="trick-bars"></div>
+              <div class="field-label">Channels</div><div class="bars" id="channel-bars"></div></div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head">Daily volume <span>red marks days with fraud</span></div>
+          <div class="card-body"><div class="days" id="days-chart"></div><div class="days-axis" id="days-axis"></div></div>
+        </div>
+      </div>
+
+      <div class="card hidden" id="suspects-card">
+        <div class="card-head">Fan-in detection <span>distinct payers in any 6-hour window vs all time</span></div>
+        <div class="card-body">
+          <p class="muted">Scam beneficiaries are paid by many people at once. A landlord is paid by many people too, but over months.</p>
+          <div class="suspects" id="suspects"></div>
+          <div id="suspect-detail"></div>
+        </div>
+      </div>
+
+      <div class="card hidden" id="send-card">
+        <div class="card-head">Replay through the Decision API</div>
+        <div class="card-body">
+          <div class="form cols">
+            <label>Payments <output id="send-out">1,000</output>
+              <input type="range" id="send-count" min="100" max="10000" step="100" value="1000" /></label>
+            <label class="check"><input type="checkbox" id="only-bad" /> Fraud only</label>
+          </div>
+          <button class="btn primary" id="send">Replay</button>
+          <div id="send-result"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div class="toast hidden" id="toast"></div>
+  <script src="rules.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
