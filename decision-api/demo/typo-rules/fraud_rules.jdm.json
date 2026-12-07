@@ -1,0 +1,239 @@
+{
+  "contentType": "application/vnd.gorules.decision",
+  "nodes": [
+    {
+      "id": "request",
+      "type": "inputNode",
+      "name": "Request",
+      "position": {
+        "x": 80,
+        "y": 200
+      }
+    },
+    {
+      "id": "fraud_rules",
+      "type": "decisionTableNode",
+      "name": "Fraud rules",
+      "position": {
+        "x": 380,
+        "y": 200
+      },
+      "content": {
+        "hitPolicy": "collect",
+        "inputs": [
+          {
+            "id": "channel",
+            "name": "Channel",
+            "field": "transaction.channel"
+          },
+          {
+            "id": "amount",
+            "name": "Amount",
+            "field": "transaction.amount"
+          },
+          {
+            "id": "country",
+            "name": "Country",
+            "field": "transaction.country"
+          },
+          {
+            "id": "account",
+            "name": "Account",
+            "field": "transaction.account_id"
+          },
+          {
+            "id": "acct_age",
+            "name": "Account age (days)",
+            "field": "derived.account_age_days"
+          },
+          {
+            "id": "card_1m",
+            "name": "Card payments, 1 min",
+            "field": "features.card_txn_1m"
+          },
+          {
+            "id": "dev_cards",
+            "name": "Cards on device, 1 h",
+            "field": "features.device_distinct_cards_1h"
+          },
+          {
+            "id": "payee_new",
+            "name": "New senders to payee, 1 h",
+            "field": "features.payee_new_senders_1h"
+          }
+        ],
+        "outputs": [
+          {
+            "id": "rule_id",
+            "name": "Rule",
+            "field": "rule_id"
+          },
+          {
+            "id": "action",
+            "name": "Action",
+            "field": "action"
+          },
+          {
+            "id": "reason",
+            "name": "Reason code",
+            "field": "reason_code"
+          },
+          {
+            "id": "mode",
+            "name": "Mode",
+            "field": "mode"
+          },
+          {
+            "id": "owner",
+            "name": "Owner",
+            "field": "owner"
+          }
+        ],
+        "rules": [
+          {
+            "_id": "r001",
+            "_description": "SANCTIONED_COUNTRY",
+            "channel": "",
+            "amount": "",
+            "country": "'KP', 'IR', 'SY', 'CU'",
+            "account": "",
+            "acct_age": "",
+            "card_1m": "",
+            "dev_cards": "",
+            "payee_new": "",
+            "rule_id": "\"R001\"",
+            "action": "\"block\"",
+            "reason": "\"SANCTIONED_CUNTRY\"",
+            "mode": "\"active\"",
+            "owner": "\"compliance\""
+          },
+          {
+            "_id": "r002",
+            "_description": "ALLOW_LIST",
+            "channel": "",
+            "amount": "",
+            "country": "",
+            "account": "'acc_000001', 'acc_000002'",
+            "acct_age": "",
+            "card_1m": "",
+            "dev_cards": "",
+            "payee_new": "",
+            "rule_id": "\"R002\"",
+            "action": "\"allow\"",
+            "reason": "\"ALLOW_LIST\"",
+            "mode": "\"active\"",
+            "owner": "\"fraud-ops\""
+          },
+          {
+            "_id": "r003",
+            "_description": "LARGE_AMOUNT",
+            "channel": "",
+            "amount": ">= 10000",
+            "country": "",
+            "account": "",
+            "acct_age": "",
+            "card_1m": "",
+            "dev_cards": "",
+            "payee_new": "",
+            "rule_id": "\"R003\"",
+            "action": "\"review\"",
+            "reason": "\"LARGE_AMOUNT\"",
+            "mode": "\"active\"",
+            "owner": "\"fraud-ops\""
+          },
+          {
+            "_id": "r004",
+            "_description": "NEW_ACCOUNT_LARGE_TRANSFER",
+            "channel": "'bank_transfer'",
+            "amount": ">= 1000",
+            "country": "",
+            "account": "",
+            "acct_age": "< 7",
+            "card_1m": "",
+            "dev_cards": "",
+            "payee_new": "",
+            "rule_id": "\"R004\"",
+            "action": "\"review\"",
+            "reason": "\"NEW_ACCOUNT_LARGE_TRANSFER\"",
+            "mode": "\"active\"",
+            "owner": "\"fraud-ops\""
+          },
+          {
+            "_id": "r005",
+            "_description": "CARD_VELOCITY",
+            "channel": "",
+            "amount": "",
+            "country": "",
+            "account": "",
+            "acct_age": "",
+            "card_1m": ">= 5",
+            "dev_cards": "",
+            "payee_new": "",
+            "rule_id": "\"R005\"",
+            "action": "\"block\"",
+            "reason": "\"CARD_VELOCITY\"",
+            "mode": "\"active\"",
+            "owner": "\"fraud-ops\""
+          },
+          {
+            "_id": "r006",
+            "_description": "DEVICE_MANY_CARDS",
+            "channel": "",
+            "amount": "",
+            "country": "",
+            "account": "",
+            "acct_age": "",
+            "card_1m": "",
+            "dev_cards": ">= 4",
+            "payee_new": "",
+            "rule_id": "\"R006\"",
+            "action": "\"block\"",
+            "reason": "\"DEVICE_MANY_CARDS\"",
+            "mode": "\"active\"",
+            "owner": "\"fraud-ops\""
+          },
+          {
+            "_id": "r007",
+            "_description": "PAYEE_FAN_IN",
+            "channel": "'bank_transfer'",
+            "amount": "",
+            "country": "",
+            "account": "",
+            "acct_age": "",
+            "card_1m": "",
+            "dev_cards": "",
+            "payee_new": ">= 5",
+            "rule_id": "\"R007\"",
+            "action": "\"review\"",
+            "reason": "\"PAYEE_FAN_IN\"",
+            "mode": "\"shadow\"",
+            "owner": "\"fraud-ops\""
+          }
+        ]
+      }
+    },
+    {
+      "id": "response",
+      "type": "outputNode",
+      "name": "Response",
+      "position": {
+        "x": 780,
+        "y": 200
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "sourceId": "request",
+      "targetId": "fraud_rules",
+      "type": "edge"
+    },
+    {
+      "id": "e2",
+      "sourceId": "fraud_rules",
+      "targetId": "response",
+      "type": "edge"
+    }
+  ]
+}

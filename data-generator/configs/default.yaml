@@ -1,0 +1,16 @@
+# Default world: ~150k payments over 60 days, ~0.2% fraud.
+seed: 42
+n_customers: 2000
+n_merchants: 300
+n_payees: 1500
+n_popular_payees: 10
+start: "2026-01-01"
+days: 60
+currency: USD
+hash_salt: "fraudgen-public-demo-salt"   # change for private datasets
+split: {train: 0.70, valid: 0.15, test: 0.15}
+patterns:
+  card_testing:      {campaigns: 4}
+  account_takeover:  {victims: 12}
+  mule_ring:         {rings: 3}
+  app_scam:          {campaigns: 3}
