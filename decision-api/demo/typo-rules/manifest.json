@@ -1,0 +1,8 @@
+{
+  "ruleset": "fraud_rules",
+  "version": "v2",
+  "file": "fraud_rules.jdm.json",
+  "updated_at": "2026-11-30",
+  "updated_by": "person2",
+  "notes": "W2 starter ruleset. R005-R007 read real-time features that arrive in W3; until then their inputs are null and they cannot fire. R007 (payee fan-in) is in shadow mode: hits are logged, never acted on."
+}

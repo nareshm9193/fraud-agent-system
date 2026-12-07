@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.org/fraud-platform/payment_event.v1.json",
+  "title": "PaymentEvent v1 (canonical event schema, agreed in W1)",
+  "description": "The one event shape every connector translates into and the Decision API accepts. Identifiers for cards, devices and IPs are hashed before they reach the platform. Keep this file byte-identical in the generator and Decision API repos.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["event_id", "event_time", "account_id", "channel", "amount", "currency", "country"],
+  "properties": {
+    "event_id": {"type": "string", "minLength": 1, "maxLength": 128, "description": "Unique per payment; also the idempotency key, so a retried event is never scored twice."},
+    "event_time": {"type": "string", "format": "date-time", "description": "When the payment happened (UTC, ISO 8601)."},
+    "account_id": {"type": "string", "minLength": 1, "maxLength": 128},
+    "account_created_at": {"type": ["string", "null"], "format": "date-time"},
+    "channel": {"enum": ["card_present", "card_not_present", "bank_transfer"]},
+    "amount": {"type": "number", "exclusiveMinimum": 0},
+    "currency": {"type": "string", "pattern": "^[A-Z]{3}$"},
+    "country": {"type": "string", "pattern": "^[A-Z]{2}$", "description": "Where the payer is (ISO 3166-1 alpha-2)."},
+    "card_id": {"type": ["string", "null"], "description": "Hashed card identifier."},
+    "device_id": {"type": ["string", "null"], "description": "Hashed device identifier."},
+    "ip_hash": {"type": ["string", "null"], "description": "Hashed IP address."},
+    "merchant_id": {"type": ["string", "null"]},
+    "mcc": {"type": ["string", "null"], "pattern": "^[0-9]{4}$"},
+    "payee_id": {"type": ["string", "null"], "description": "Beneficiary for bank transfers."}
+  },
+  "allOf": [
+    {"if": {"properties": {"channel": {"const": "bank_transfer"}}}, "then": {"required": ["payee_id"], "properties": {"payee_id": {"type": "string"}}}},
+    {"if": {"properties": {"channel": {"enum": ["card_present", "card_not_present"]}}}, "then": {"required": ["card_id"], "properties": {"card_id": {"type": "string"}}}}
+  ]
+}

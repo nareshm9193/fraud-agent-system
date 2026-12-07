@@ -1,0 +1,15 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv venv -p 3.12 && uv pip install -e ".[dev]"
+      - run: .venv/bin/pytest -q
+      - name: Reproducibility check (same seed twice, same files)
+        run: |
+          .venv/bin/fraudgen generate --config configs/tiny.yaml --out /tmp/a >/dev/null
+          .venv/bin/fraudgen generate --config configs/tiny.yaml --out /tmp/b >/dev/null
+          diff <(jq .files /tmp/a/manifest.json) <(jq .files /tmp/b/manifest.json)
