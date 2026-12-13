@@ -40,6 +40,8 @@ function show(page) {
   document.querySelectorAll('.nav').forEach((n) => n.classList.toggle('active', n.dataset.page === page));
   if (page === 'decision') refreshDecision();
   if (page === 'generator') refreshGenerator();
+  if (page === 'cases') refreshCases();
+  if (page === 'editor') refreshEditor();
 }
 window.addEventListener('hashchange', () => show(location.hash.slice(1) || 'decision'));
 
@@ -239,6 +241,335 @@ function renderStatus(s) {
 async function refreshStatus() { renderStatus(await api('/api/decision/status')); }
 function refreshDecision() { refreshStatus(); refreshRules(); }
 
+// ================================================================ CASE REVIEW
+const caseState = {status: 'open', rule: '', sort: 'priority', selected: null, list: [], detail: null};
+const STATUS_TONE = {open: 'blue', escalated: 'amber', fraud: 'red', legit: 'green'};
+const ago = (ts) => {
+  const s = Math.max(0, Math.floor(Date.now() / 1000 - ts));
+  return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.floor(s / 60)}m ago` : s < 86400 ? `${Math.floor(s / 3600)}h ago` : `${Math.floor(s / 86400)}d ago`;
+};
+
+function setupCases() {
+  $('#case-status').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-status]');
+    if (!b) return;
+    caseState.status = b.dataset.status;
+    refreshCases();
+  });
+  $('#case-rule').addEventListener('change', (ev) => { caseState.rule = ev.target.value; refreshCases(); });
+  $('#case-sort').addEventListener('change', (ev) => { caseState.sort = ev.target.value; refreshCases(); });
+  $('#case-list').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-case]');
+    if (b) openCase(b.dataset.case);
+  });
+  $('#case-decide').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-act]');
+    if (b) caseAction(b.dataset.act);
+  });
+  $('#reveal').addEventListener('click', revealTruth);
+  $('#seed').addEventListener('click', seedCases);
+  document.addEventListener('keydown', (ev) => {
+    if (!$('#page-cases').classList.contains('active') || !caseState.detail) return;
+    if (['TEXTAREA', 'INPUT', 'SELECT'].includes(document.activeElement.tagName) || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+    const k = ev.key.toLowerCase();
+    if (k === 'f') caseAction('fraud');
+    else if (k === 'l') caseAction('legit');
+    else if (k === 'e') { $('#case-note').focus(); toast('Write why, then press Escalate'); }
+    else if (k === 'j' || k === 'k') step(k === 'j' ? 1 : -1);
+  });
+}
+
+function step(d) {
+  const i = caseState.list.findIndex((c) => c.id === caseState.selected);
+  const next = caseState.list[Math.min(Math.max(i + d, 0), caseState.list.length - 1)];
+  if (next) openCase(next.id);
+}
+
+async function seedCases() {
+  const btn = $('#seed');
+  btn.disabled = true;
+  btn.textContent = 'Replaying…';
+  try {
+    const r = await api('/api/cases/seed', {legit: 3000});
+    toast(STATIC ? 'Showing the recorded queue'
+      : `${r.generated ? 'Generated the default dataset. ' : ''}Replayed ${fmt(r.sent)} payments: ${fmt(r.new_cases)} new cases`);
+    await refreshCases();
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Replay payments into the queue';
+  }
+}
+
+async function refreshCases() {
+  const q = new URLSearchParams({status: caseState.status, sort: caseState.sort});
+  if (caseState.rule) q.set('rule', caseState.rule);
+  const r = await api('/api/cases?' + q);
+  caseState.list = r.cases;
+  const c = r.counts;
+  $('#nav-open').textContent = c.open ? c.open : '';
+  $('#case-kpis').innerHTML = `
+    <div class="kpi blue"><div class="l">Open</div><div class="n">${fmt(c.open)}</div><div class="s">waiting for an analyst</div></div>
+    <div class="kpi amber"><div class="l">Escalated</div><div class="n">${fmt(c.escalated)}</div><div class="s">needs a second look</div></div>
+    <div class="kpi red"><div class="l">Confirmed fraud</div><div class="n">${fmt(c.fraud)}</div><div class="s">labelled by analysts</div></div>
+    <div class="kpi green"><div class="l">False alarms</div><div class="n">${fmt(c.legit)}</div>
+      <div class="s">${r.precision === null ? 'no cases closed yet' : `${Math.round(r.precision * 100)}% of closed cases were fraud`}</div></div>`;
+  const statuses = [['open', 'Open', c.open], ['escalated', 'Escalated', c.escalated], ['closed', 'Closed', c.closed], ['all', 'All', c.all]];
+  $('#case-status').innerHTML = statuses.map(([id, name, n]) =>
+    `<button data-status="${id}" class="${caseState.status === id ? 'on' : ''}">${name} <i>${fmt(n)}</i></button>`).join('');
+  const sel = $('#case-rule');
+  sel.innerHTML = '<option value="">All rules</option>' + r.rules.map((x) =>
+    `<option value="${x.id}" ${x.id === caseState.rule ? 'selected' : ''}>${x.id} · ${esc(x.name)}</option>`).join('');
+  $('#case-matching').textContent = `${fmt(r.matching)} matching${r.matching > r.cases.length ? ` · first ${r.cases.length}` : ''}`;
+  $('#case-list').innerHTML = r.cases.length ? r.cases.map(caseRow).join('')
+    : `<div class="empty-box">${c.all ? 'No cases here.' : 'No cases yet. Run payments on the Decision API page, or replay the generated dataset with the button above.'}</div>`;
+  if (!c.all) {
+    $('#case-empty-text').textContent = 'The queue is empty. Replay payments to fill it.';
+  }
+  if (caseState.selected && !r.cases.some((x) => x.id === caseState.selected) && caseState.detail) {
+    // the open case left this filter (e.g. it was closed): keep showing it, nothing to highlight
+  }
+  return r;
+}
+
+function caseRow(x) {
+  return `<button class="case-row ${x.tone} ${x.id === caseState.selected ? 'selected' : ''}" data-case="${x.id}">
+    <div class="cr-main"><b>${money(x.amount)}</b><span>#${x.txn} · ${esc(x.channel)} · ${esc(x.country)}</span></div>
+    <div class="cr-rules">${x.rules.map((id) => `<span class="rid">${id}</span>`).join('')}${x.degraded ? '<span class="rid warn">safe mode</span>' : ''}</div>
+    <div class="cr-side"><span class="pill ${STATUS_TONE[x.status]}">${esc(x.status_words)}</span><small>${x.label} · ${ago(x.logged_at)}</small></div>
+  </button>`;
+}
+
+async function openCase(id) {
+  caseState.selected = id;
+  document.querySelectorAll('.case-row').forEach((b) => b.classList.toggle('selected', b.dataset.case === id));
+  renderCase(await api('/api/cases/' + id));
+}
+
+function renderCase(d) {
+  caseState.detail = d;
+  $('#case-empty').classList.add('hidden');
+  $('#case-body').classList.remove('hidden');
+  $('#case-title').textContent = `#${d.txn} · ${d.id}`;
+  $('#case-top').innerHTML = `
+    <div class="outcome-chip ${d.tone}">${d.label}</div>
+    <span class="pill ${STATUS_TONE[d.status]}">${esc(d.status_words)}</span>
+    ${d.degraded ? '<span class="pill amber">safe mode decision</span>' : ''}
+    <span class="muted-inline">${esc(d.reason)}</span>`;
+  $('#case-fields').innerHTML = d.fields.map(([k, v]) => `<div>${esc(k)}<b>${esc(v)}</b></div>`).join('');
+  $('#case-ruleset').textContent = `rule set ${d.ruleset} · as decided`;
+  $('#case-checks').innerHTML = d.trace.filter((t) => t.fired || t.conditions.some((c) => c.pass)).map((t) => {
+    const tag = t.fired ? `<span class="pill ${TONE[t.action]}">${t.mode === 'shadow' ? 'shadow · ' : ''}${ACT[t.action]}</span>` : '<span class="pill grey">partly matched</span>';
+    return `<div class="check-row ${t.fired ? 'fired ' + t.action : ''}">
+      <div class="top"><span class="id">${t.id}</span><span class="nm">${esc(t.name)}</span>${tag}${t.fired ? '<span class="mark hit">✓</span>' : '<span class="mark miss"></span>'}</div>
+      <div class="conds">${t.conditions.map((c) => `<span class="cond ${c.pass === null ? 'nodata' : c.pass ? 'pass' : 'fail'}">${esc(c.name)} ${esc(c.test)} · saw ${c.value === null ? 'no data' : esc(typeof c.value === 'number' ? fmt(c.value) : c.value)}</span>`).join('')}</div>
+    </div>`;
+  }).join('') || '<p class="muted">No rule fired: the fallback policy sent it to review.</p>';
+  $('#case-reasons').innerHTML = d.reasons.map((x) => `<li>${esc(x)}</li>`).join('');
+  $('#case-account').textContent = `${d.account_id} · last ${d.history.length} decisions`;
+  $('#case-history').innerHTML = `<thead><tr><th>Payment time</th><th class="num">Amount</th><th>Channel</th><th>Payee / device</th><th>Decision</th><th>Case</th></tr></thead><tbody>` +
+    d.history.map((h) => `<tr class="${h.this ? 'this' : ''}"><td>${esc((h.event_time || '').replace('T', ' ').slice(0, 16))}</td>
+      <td class="num">${money(h.amount)}</td><td>${esc(h.channel)}</td><td>${esc(h.payee_id || h.device_id || '–')}</td>
+      <td><span class="st ${h.tone}">${h.label}</span></td><td>${h.this ? '<b>this case</b>' : esc(h.case_status || '')}</td></tr>`).join('') + '</tbody>';
+  $('#case-truth').innerHTML = `<button class="linkish" id="reveal">Show the generator's answer</button><small>Synthetic data only: a real analyst never has this.</small>`;
+  $('#reveal').addEventListener('click', revealTruth);
+  renderCaseTimeline(d);
+}
+
+function renderCaseTimeline(d) {
+  $('#case-timeline').innerHTML = d.timeline.map((e) => `
+    <div class="tl ${e.tone}"><span class="at">${esc(e.at)}</span><span class="pt"></span>
+      <div><b>${esc(e.text)}</b><small>${esc(e.detail)}</small>${e.note ? `<p class="tl-note">${esc(e.note)}</p>` : ''}</div></div>`).join('');
+}
+
+async function revealTruth() {
+  if (!caseState.detail) return;
+  const t = await api(`/api/cases/${caseState.detail.id}/truth`);
+  $('#case-truth').innerHTML = !t.known ? '<small>Not a generated payment (it came from the Decision API page).</small>'
+    : `<span class="pill ${t.is_fraud ? 'red' : 'green'}">Generator: ${t.is_fraud ? 'fraud' : 'legitimate'}${t.pattern ? ' · ' + esc(t.pattern) : ''}</span>`;
+}
+
+async function caseAction(action) {
+  const d = caseState.detail;
+  if (!d) return;
+  const note = $('#case-note').value.trim();
+  if ((action === 'escalate' || action === 'note') && !note) {
+    $('#case-note').focus();
+    toast(action === 'escalate' ? 'Say why you are escalating it' : 'Write a note first');
+    return;
+  }
+  const r = await api(`/api/cases/${d.id}/action`, {action, note});
+  $('#case-note').value = '';
+  const words = {fraud: 'Confirmed fraud', legit: 'Marked legitimate', escalate: 'Escalated', note: 'Note added'};
+  toast(`#${d.txn}: ${words[action]}`);
+  const before = caseState.list.map((x) => x.id);
+  await refreshCases();
+  const closing = action === 'fraud' || action === 'legit' || (action === 'escalate' && caseState.status === 'open');
+  if (closing) {
+    // move on to the next case in the queue, like an inbox
+    const i = before.indexOf(d.id);
+    const next = caseState.list.find((x) => before.indexOf(x.id) > i) || caseState.list[0];
+    if (next) return openCase(next.id);
+  }
+  renderCase(r);
+}
+
+// ================================================================ RULE EDITOR
+const editor = {data: null, tested: null};
+
+function setupEditor() {
+  $('#editor-rules').addEventListener('input', () => markDirty());
+  $('#editor-rules').addEventListener('change', () => markDirty());
+  $('#editor-discard').addEventListener('click', () => { renderEditor(editor.data); $('#backtest').innerHTML = ''; });
+  $('#editor-test').addEventListener('click', testDraft);
+  $('#editor-publish').addEventListener('click', publishDraft);
+  $('#editor-restore').addEventListener('click', async () => {
+    if (STATIC) return toast('Publishing needs the server: make setup && make dashboard');
+    const r = await api('/api/rules/restore', {});
+    afterPublish(r);
+  });
+}
+
+function draftEdits() {
+  return editor.data.rules.map((r) => {
+    const row = document.querySelector(`#editor-rules tr[data-rule="${r.id}"]`);
+    const cells = {};
+    row.querySelectorAll('input[data-cell]').forEach((i) => { cells[i.dataset.cell] = i.value; });
+    return {id: r.id, cells, action: row.querySelector('[data-k=action]').value, mode: row.querySelector('[data-k=mode]').value};
+  });
+}
+
+function changedCount() {
+  let n = 0;
+  editor.data.rules.forEach((r) => {
+    const row = document.querySelector(`#editor-rules tr[data-rule="${r.id}"]`);
+    let dirty = false;
+    row.querySelectorAll('input[data-cell]').forEach((i) => {
+      const was = r.conditions.find((c) => c.input === i.dataset.cell).test;
+      const ch = i.value.trim() !== was;
+      i.classList.toggle('changed', ch);
+      dirty = dirty || ch;
+    });
+    ['action', 'mode'].forEach((k) => {
+      const el = row.querySelector(`[data-k=${k}]`);
+      const ch = el.value !== r[k];
+      el.classList.toggle('changed', ch);
+      dirty = dirty || ch;
+    });
+    row.classList.toggle('dirty', dirty);
+    n += dirty;
+  });
+  return n;
+}
+
+function markDirty() {
+  const n = changedCount();
+  editor.tested = null;
+  $('#editor-publish').disabled = true;
+  $('#editor-sub').textContent = n ? `${n} rule${n > 1 ? 's' : ''} changed · test before publishing` : `live version ${editor.data.version}`;
+}
+
+function renderEditor(d) {
+  editor.data = d;
+  editor.tested = null;
+  $('#editor-publish').disabled = true;
+  $('#editor-chips').innerHTML = `<span class="tag">Live rule set <b>${esc(d.version)}</b></span>
+    <span class="tag">Updated by <b>${esc(d.manifest.updated_by)}</b> · ${esc(d.manifest.updated_at)}</span>`;
+  $('#editor-sub').textContent = `live version ${d.version}`;
+  $('#editor-rules').innerHTML = d.rules.map((r) => `
+    <tr data-rule="${r.id}" class="${r.needs_features ? 'dormant' : ''}">
+      <td class="id">${r.id}</td>
+      <td><b>${esc(r.name)}</b><div class="desc">${esc(r.description)}${r.needs_features ? ' Needs real-time features (stand-in reports 0).' : ''}</div></td>
+      <td class="cells">${r.conditions.map((c) => `<label>${esc(c.name)}<input data-cell="${c.input}" value="${esc(c.test)}" spellcheck="false" ${STATIC ? 'disabled' : ''} /></label>`).join('')}</td>
+      <td><select data-k="action" ${STATIC ? 'disabled' : ''}>${['allow', 'review', 'block'].map((a) => `<option value="${a}" ${a === r.action ? 'selected' : ''}>${ACT[a]}</option>`).join('')}</select></td>
+      <td><select data-k="mode" ${STATIC ? 'disabled' : ''}>${['active', 'shadow'].map((m) => `<option value="${m}" ${m === r.mode ? 'selected' : ''}>${m === 'active' ? 'Live' : 'Shadow'}</option>`).join('')}</select></td>
+    </tr>`).join('');
+  $('#versions').innerHTML = d.history.length ? d.history.map((h) => `
+    <div class="version"><span class="v">${esc(h.version)}</span><div><b>${esc(h.note)}</b>
+      <small>${esc(h.at.replace('T', ' ').replace('Z', ' UTC'))} · ${esc(h.by)} · replaced ${esc(h.previous)}</small>
+      <div class="changes">${h.changes.map((c) => c.what === 'restore' ? `<code>all rules → ${esc(c.to)}</code>` : `<code>${esc(c.rule)} ${esc(c.what)}: ${esc(c.from)} → ${esc(c.to)}</code>`).join('')}</div></div></div>`).join('')
+    : `<p class="muted">Only the original rule set (${esc(d.version)}) so far.</p>`;
+}
+
+function delta(a, b) {
+  const d = b - a;
+  return d === 0 ? '<span class="d0">no change</span>' : `<span class="${d > 0 ? 'dup' : 'ddown'}">${d > 0 ? '+' : ''}${fmt(d)}</span>`;
+}
+
+async function testDraft() {
+  if (STATIC) return toast('Testing needs the server: make setup && make dashboard');
+  if (!changedCount()) return toast('Change a rule first');
+  const btn = $('#editor-test');
+  btn.disabled = true;
+  try {
+    const r = await api('/api/rules/backtest', {rules: draftEdits()});
+    editor.tested = JSON.stringify(draftEdits());
+    $('#editor-publish').disabled = false;
+    const c = r.current, d = r.draft, ch = r.changed;
+    const verdict = ch.newly_flagged || ch.no_longer_flagged
+      ? `This change would flag <b>${fmt(ch.newly_flagged)}</b> more payment${ch.newly_flagged === 1 ? '' : 's'} (${fmt(ch.newly_flagged_fraud)} fraud, ${fmt(ch.newly_flagged - ch.newly_flagged_fraud)} legitimate)` +
+        (ch.no_longer_flagged ? ` and stop flagging <b>${fmt(ch.no_longer_flagged)}</b> (${fmt(ch.no_longer_flagged_fraud)} of them fraud)` : '') + '.'
+      : 'This change does not change any decision on the dataset.';
+    $('#backtest').innerHTML = `
+      <div class="bt">
+        <div class="bt-head">Tested on <b>${fmt(r.payments)}</b> generated payments (${fmt(r.fraud)} fraud) in ${r.ms} ms</div>
+        <p class="bt-verdict">${verdict}</p>
+        <table class="bt-table"><thead><tr><th></th><th class="num">Live (${esc(editor.data.version)})</th><th class="num">With change</th><th class="num">Difference</th></tr></thead><tbody>
+          <tr><td>Flagged (review or decline)</td><td class="num">${fmt(c.flagged)}</td><td class="num">${fmt(d.flagged)}</td><td class="num">${delta(c.flagged, d.flagged)}</td></tr>
+          <tr><td>Fraud caught</td><td class="num">${fmt(c.fraud_caught)} <small>${Math.round(c.fraud_caught / r.fraud * 100)}%</small></td><td class="num">${fmt(d.fraud_caught)} <small>${Math.round(d.fraud_caught / r.fraud * 100)}%</small></td><td class="num">${delta(c.fraud_caught, d.fraud_caught)}</td></tr>
+          <tr><td>False alarms</td><td class="num">${fmt(c.false_alarms)}</td><td class="num">${fmt(d.false_alarms)}</td><td class="num">${delta(c.false_alarms, d.false_alarms)}</td></tr>
+          <tr><td>Declined</td><td class="num">${fmt(c.block)}</td><td class="num">${fmt(d.block)}</td><td class="num">${delta(c.block, d.block)}</td></tr>
+        </tbody></table>
+        <div class="field-label">Per rule: hits (fraud)</div>
+        <div class="bt-rules">${r.per_rule.filter((x) => x.current.hits || x.draft.hits).map((x) => `
+          <div class="${x.current.hits !== x.draft.hits ? 'moved' : ''}"><span class="id">${x.id}</span> ${esc(x.name)}
+            <b>${fmt(x.current.hits)} (${fmt(x.current.fraud)}) → ${fmt(x.draft.hits)} (${fmt(x.draft.fraud)})</b>${x.mode === 'shadow' ? ' <span class="pill blue">shadow</span>' : ''}</div>`).join('') || '<p class="muted">No rule fires on this dataset.</p>'}</div>
+        ${r.examples.length ? `<div class="field-label">Payments whose decision changes (first ${r.examples.length})</div>
+        <table class="tx-table"><thead><tr><th>Event</th><th class="num">Amount</th><th>Channel</th><th>Country</th><th>Decision</th><th>Truth</th></tr></thead><tbody>
+          ${r.examples.map((e) => `<tr class="${e.fraud ? 'bad' : ''}"><td>${esc(e.event_id)}</td><td class="num">${money(e.amount)}</td><td>${esc(CHANNEL[e.channel] || e.channel)}</td><td>${esc(e.country)}</td>
+            <td>${LABEL[e.from]} → <b>${LABEL[e.to]}</b></td><td>${e.fraud ? 'fraud' : 'legit'}</td></tr>`).join('')}</tbody></table>` : ''}
+        <p class="muted small-note">${esc(r.features_note)}</p>
+      </div>`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function publishDraft() {
+  if (!editor.tested || editor.tested !== JSON.stringify(draftEdits())) {
+    $('#editor-publish').disabled = true;
+    return toast('The rules changed since the test: test again');
+  }
+  const r = await api('/api/rules/publish', {rules: draftEdits(), note: $('#editor-note').value.trim()});
+  afterPublish(r);
+}
+
+function afterPublish(r) {
+  if (!r.published) {
+    $('#backtest').innerHTML = `<div class="result-box bad"><b>Refused.</b> ${esc(r.problem)} Rule set <code>${esc(r.still_running)}</code> is still live.</div>`;
+    return;
+  }
+  $('#editor-note').value = '';
+  $('#backtest').innerHTML = `<div class="result-box ok"><b>${esc(r.version)} is live.</b> New payments use it from now on; earlier cases keep the version they were decided with.</div>`;
+  renderEditor(r.editor);
+  toast(`Published ${r.version}`);
+}
+
+async function refreshQuality() {
+  const q = await api('/api/cases/quality');
+  const rows = q.rules;
+  $('#quality').innerHTML = `<thead><tr><th>ID</th><th>Rule</th><th class="num">Cases</th><th class="num">Open</th><th class="num">Fraud</th><th class="num">False alarms</th><th>Precision</th></tr></thead><tbody>` +
+    (rows.length ? rows.map((x) => `<tr><td class="id">${esc(x.id)}</td><td><b>${esc(x.name)}</b></td><td class="num">${fmt(x.cases)}</td>
+      <td class="num">${fmt(x.open + x.escalated)}</td><td class="num">${fmt(x.fraud)}</td><td class="num">${fmt(x.legit)}</td>
+      <td class="prec">${x.precision === null ? '<span class="muted-inline">no closed cases</span>' : `<div class="bar ${x.precision < 0.5 ? 'red' : ''}"><div style="width:${x.precision * 100}%"></div></div><span>${Math.round(x.precision * 100)}%</span>`}</td></tr>`).join('')
+      : '<tr><td colspan="7" class="muted">No cases yet.</td></tr>') + '</tbody>';
+  $('#quality-note').textContent = 'Precision = confirmed fraud ÷ closed cases. A rule with many false alarms costs analyst time and blocks good customers.';
+}
+
+async function refreshEditor() {
+  renderEditor(await api('/api/rules/editor'));
+  refreshQuality();
+}
+
 // ================================================================ GENERATOR
 async function setupGenerator() {
   const t = await api('/api/generator/tricks');
@@ -418,6 +749,75 @@ function mockCheck(body) {
       how: D.examples.how.find((h) => h.id === p.how).name, channel, account_age_days: p.account_age_days, event_id: eventId, account_id: tx.account_id}};
 }
 
+// Case review in the static preview: a recorded queue; analyst actions live in this tab only.
+function caseMock() {
+  if (!mock.cases) {
+    const C = window.STATIC_DATA.cases;
+    mock.cases = {list: C.cases.map((x) => ({...x})), extra: {}};
+  }
+  return mock.cases;
+}
+
+function mockCases(path, body) {
+  const C = window.STATIC_DATA.cases;
+  const M = caseMock();
+  const STATUS = {open: 'Open', escalated: 'Escalated', fraud: 'Confirmed fraud', legit: 'Legitimate'};
+  const detailOf = (id) => {
+    const d = {...C.details[id]};
+    const row = M.list.find((x) => x.id === id);
+    d.status = row.status;
+    d.status_words = row.status_words;
+    d.closed = ['fraud', 'legit'].includes(row.status);
+    d.timeline = [...d.timeline, ...(M.extra[id] || [])];
+    return d;
+  };
+  let m;
+  if (path === '/api/rules/editor') return C.editor;
+  if (path.startsWith('/api/rules/')) {
+    toast('Testing and publishing rules need the server: make setup && make dashboard');
+    throw new Error('static preview');
+  }
+  if (path === '/api/cases/seed') return {sent: 0, new_cases: 0};
+  if (path === '/api/cases/quality') {
+    const per = {};
+    M.list.forEach((x) => (x.rules.length ? x.rules : ['(policy)']).forEach((r) => {
+      const p = per[r] || (per[r] = {id: r, name: (C.rules.find((y) => y.id === r) || {name: r}).name, cases: 0, open: 0, escalated: 0, fraud: 0, legit: 0});
+      p.cases += 1;
+      p[x.status] += 1;
+    }));
+    return {rules: Object.values(per).sort((a, b) => a.id.localeCompare(b.id)).map((p) => {
+      const reviewed = p.fraud + p.legit;
+      return {...p, reviewed, precision: reviewed ? Math.round((p.fraud / reviewed) * 1000) / 1000 : null};
+    })};
+  }
+  if ((m = path.match(/^\/api\/cases\/([^/?]+)\/truth$/))) return C.truth[m[1]];
+  if ((m = path.match(/^\/api\/cases\/([^/?]+)\/action$/))) {
+    const row = M.list.find((x) => x.id === m[1]);
+    const at = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const note = (body.note || '').trim() || null;
+    if ((body.action === 'escalate' || body.action === 'note') && !note) throw new Error('note required');
+    const words = {fraud: ['Confirmed fraud', 'red'], legit: ['Marked legitimate', 'green'], escalate: ['Escalated', 'amber'], note: ['Note added', 'blue']};
+    (M.extra[m[1]] || (M.extra[m[1]] = [])).push({at, kind: body.action, text: words[body.action][0], tone: words[body.action][1], detail: 'analyst (this tab only)', note});
+    if (body.action !== 'note') {
+      row.status = body.action === 'escalate' ? 'escalated' : body.action;
+      row.status_words = STATUS[row.status];
+    }
+    return detailOf(m[1]);
+  }
+  if ((m = path.match(/^\/api\/cases\/([^/?]+)$/))) return detailOf(m[1]);
+  const q = new URLSearchParams(path.split('?')[1] || '');
+  const status = q.get('status') || 'open', rule = q.get('rule'), sort = q.get('sort') || 'priority';
+  const counts = {open: 0, escalated: 0, fraud: 0, legit: 0};
+  M.list.forEach((x) => { counts[x.status] += 1; });
+  let rows = M.list.filter((x) => (status === 'all' || (status === 'closed' ? ['fraud', 'legit'].includes(x.status) : x.status === status))
+    && (!rule || x.rules.includes(rule)));
+  const key = {priority: (x) => (x.decision === 'block' ? 1e12 : 0) + x.amount, newest: (x) => x.logged_at, oldest: (x) => -x.logged_at, amount: (x) => x.amount}[sort];
+  rows = rows.sort((a, b) => key(b) - key(a));
+  const reviewed = counts.fraud + counts.legit;
+  return {counts: {...counts, closed: reviewed, all: M.list.length}, precision: reviewed ? counts.fraud / reviewed : null,
+    matching: rows.length, cases: rows.slice(0, 200), rules: C.rules};
+}
+
 async function mockApi(path, body) {
   const D = window.STATIC_DATA;
   const now = () => new Date().toISOString().slice(11, 19);
@@ -442,6 +842,7 @@ async function mockApi(path, body) {
     }
     return {decision_id: m[1], events: log};
   }
+  if (path.startsWith('/api/cases') || path.startsWith('/api/rules/')) return mockCases(path, body);
   const G = D.generator;
   if (path === '/api/generator/tricks') return {tricks: G.tricks};
   if (path === '/api/generator/run') { mock.generated = true; return G.latest; }
@@ -464,9 +865,12 @@ async function mockApi(path, body) {
     const D = window.STATIC_DATA;
     $('#static-banner').classList.remove('hidden');
     $('#static-banner').innerHTML = `Static preview. Decisions run in your browser against the same rule table (${esc(D.rules.version)});
-      generator results are a recorded run. For the live API run <code>make setup &amp;&amp; make dashboard</code>.`;
+      generator results and the case queue are recorded runs, and case actions are kept in this tab only. For the live API run <code>make setup &amp;&amp; make dashboard</code>.`;
     $('#side-foot').textContent = `preview built ${D.built_at}`;
   }
+  setupCases();
+  setupEditor();
   await Promise.all([setupDecision(), setupGenerator()]);
   show(location.hash.slice(1) || 'decision');
+  if (location.hash !== '#cases') refreshCases();  // sidebar count of open cases
 })();

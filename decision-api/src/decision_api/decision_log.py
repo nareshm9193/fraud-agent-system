@@ -1,9 +1,10 @@
 """Decision log (component 9, W2 version): append-only, asynchronous, never blocks the response.
 
-Every record is one JSON line. Three record types share the log, all keyed by decision_id:
+Every record is one JSON line. Four record types share the log, all keyed by decision_id:
   decision  - what came in, features (+ which were missing), rule hits, score, decision, versions
   outcome   - what happened to the payment afterwards (succeeded / failed / refunded / charged back)
-  label     - feedback for training (fraud / legit, and who said so)
+  label     - feedback for training (fraud / legit, and who said so, with an optional note)
+  case      - analyst work on a case that isn't a label (escalate, note)
 Records are never edited; later facts are new records. W3 moves the sink to PostgreSQL
 (hot, 30 days) + Parquet (cold) behind the same interface.
 

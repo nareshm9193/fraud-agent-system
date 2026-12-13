@@ -54,25 +54,26 @@ VERDICT = {
 REASON_WORDS = {
     "SANCTIONED_COUNTRY": "Payment originates from a sanctioned country.",
     "ALLOW_LIST": "Customer is on the allow-list.",
-    "LARGE_AMOUNT": "Amount is at or above the $10,000 review limit.",
-    "NEW_ACCOUNT_LARGE_TRANSFER": "Account under 7 days old is sending a transfer of $1,000 or more.",
-    "CARD_VELOCITY": "Card used 5 or more times in the last minute.",
-    "DEVICE_MANY_CARDS": "Device used 4 or more different cards in the last hour.",
-    "PAYEE_FAN_IN": "5 or more new senders paid this beneficiary in the last hour.",
+    "LARGE_AMOUNT": "Amount is at or above the large-payment review limit.",
+    "NEW_ACCOUNT_LARGE_TRANSFER": "A newly opened account is sending a large transfer.",
+    "CARD_VELOCITY": "Card used many times within a minute.",
+    "DEVICE_MANY_CARDS": "Several different cards used on this device within an hour.",
+    "PAYEE_FAN_IN": "Many new senders paid this beneficiary within an hour.",
     "MODEL_HIGH_RISK": "Fraud model score is above the threshold.",
     "DEGRADED_CHECKS": "Some checks were unavailable, so larger payments go to review.",
     "NO_CHECKS_AVAILABLE": "No checks could run, so the safe default was applied.",
 }
 
-# id -> (name, description, needs feature store)
+# id -> (name, description, needs feature store). Thresholds are left out on purpose: they live in the
+# rule table and can be changed in the rule editor, and the page always shows the live condition.
 RULE_META = {
     "R001": ("Sanctioned country", "Decline payments from sanctioned countries.", False),
     "R002": ("Allow-list", "Always approve allow-listed customers.", False),
-    "R003": ("Large transaction amount", "Review any payment of $10,000 or more.", False),
-    "R004": ("New account, large transfer", "Review transfers of $1,000+ from accounts under 7 days old.", False),
-    "R005": ("Card velocity", "Decline a card used 5+ times in one minute.", True),
-    "R006": ("Many cards on one device", "Decline a device that used 4+ cards in one hour.", True),
-    "R007": ("Beneficiary fan-in", "Review when 5+ new senders pay one beneficiary in an hour.", True),
+    "R003": ("Large transaction amount", "Review unusually large payments.", False),
+    "R004": ("New account, large transfer", "Review large transfers from newly opened accounts.", False),
+    "R005": ("Card velocity", "Decline a card used many times in a minute.", True),
+    "R006": ("Many cards on one device", "Decline a device that used several cards in an hour.", True),
+    "R007": ("Beneficiary fan-in", "Review when many new senders pay one beneficiary in an hour.", True),
 }
 
 ACTION_WORDS = {"allow": "Approve", "review": "Review", "block": "Decline"}
@@ -162,7 +163,10 @@ def rule_table(engine) -> dict[str, Any] | None:
     active = engine.active
     if active is None:
         return None
-    doc = json.loads((paths.LIVE_RULES / active.manifest["file"]).read_text())
+    return rule_table_from_doc(json.loads((paths.LIVE_RULES / active.manifest["file"]).read_text()))
+
+
+def rule_table_from_doc(doc: dict[str, Any]) -> dict[str, Any]:
     table = next(n for n in doc["nodes"] if n["type"] == "decisionTableNode")["content"]
     inputs = [{"id": i["id"], "field": i["field"], "name": i["name"]} for i in table["inputs"]]
     rules = []
@@ -393,6 +397,8 @@ async def try_broken(request: Request) -> dict:
     """Upload a ruleset with a spelling mistake. The engine must refuse it and keep the old one."""
     engine = _rules(request)
     before = engine.version
+    # Keep the running files (which may be a version published from the rule editor), not the repo's v1.
+    saved = {f.name: f.read_bytes() for f in paths.LIVE_RULES.iterdir() if f.is_file()}
     for f in paths.TYPO_RULES.iterdir():
         shutil.copy(f, paths.LIVE_RULES / f.name)
     try:
@@ -401,8 +407,8 @@ async def try_broken(request: Request) -> dict:
     except RulesetError as exc:
         accepted, problem = False, str(exc)
     finally:
-        for f in paths.GOOD_RULES.iterdir():  # put the good files back on disk
-            shutil.copy(f, paths.LIVE_RULES / f.name)
+        for name, data in saved.items():  # put the running files back on disk
+            (paths.LIVE_RULES / name).write_bytes(data)
     mistake = None
     if problem and "'" in problem:
         mistake = problem.split("'")[1]

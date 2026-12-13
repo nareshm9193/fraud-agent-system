@@ -6,7 +6,11 @@ There is no server on GitHub Pages, so:
   * the Decision API page runs the live rule table in the browser (static/rules.js),
     using the rule table, wording and settings exported here from the real service;
   * the generator page shows one recorded run of the real generator (2,000 customers,
-    60 days, seed 42) and recorded replays through the real decision service.
+    60 days, seed 42) and recorded replays through the real decision service;
+  * the case review page shows a recorded queue: the dataset replayed with the original
+    rules, then again after lowering R003 to $1,000 in the rule editor (then restored).
+    Analyst actions work in the browser but are not saved; testing and publishing rule
+    changes need the server.
 """
 
 from __future__ import annotations
@@ -29,6 +33,7 @@ def record() -> dict:
     tmp = Path(tempfile.mkdtemp(prefix="dash-static-"))
     paths.VAR, paths.LIVE_RULES = tmp, tmp / "rules"
     paths.DECISION_LOG, paths.DATASET = tmp / "decisions.jsonl", tmp / "dataset"
+    paths.RULE_VERSIONS, paths.RULE_HISTORY = tmp / "rule-versions", tmp / "rule-history.jsonl"
 
     from fastapi.testclient import TestClient
 
@@ -62,8 +67,29 @@ def record() -> dict:
                 print(f"  replay {n:>6} only_bad={only_bad}: caught {r['caught']}/{r['bad']}", flush=True)
         data["generator"] = {"tricks": c.get("/api/generator/tricks").json()["tricks"], "latest": latest,
                              "suspects": suspects, "suspect_details": details, "sends": sends}
+        data["cases"] = record_cases(c)
     shutil.rmtree(tmp, ignore_errors=True)
     return data
+
+
+def record_cases(c) -> dict:
+    from dashboard import paths
+
+    print("recording the case queue...", flush=True)
+    c.get("/api/cases")  # flush the log, then start from an empty one so the replays above don't repeat as cases
+    paths.DECISION_LOG.write_text("")
+    c.post("/api/cases/seed", json={"legit": 3000})
+    c.post("/api/rules/publish", json={"rules": [{"id": "R003", "cells": {"amount": ">= 1000"}}],
+                                       "note": "Lower the large-amount review limit to $1,000"})
+    c.post("/api/cases/seed", json={"legit": 3000})
+    c.post("/api/rules/restore", json={})
+    queue = c.get("/api/cases?status=all&limit=500").json()
+    ids = [x["id"] for x in queue["cases"]]
+    print(f"  {len(ids)} cases", flush=True)
+    return {"cases": queue["cases"], "rules": queue["rules"],
+            "details": {i: c.get(f"/api/cases/{i}").json() for i in ids},
+            "truth": {i: c.get(f"/api/cases/{i}/truth").json() for i in ids},
+            "editor": c.get("/api/rules/editor").json()}
 
 
 def main() -> None:

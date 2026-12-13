@@ -7,9 +7,8 @@ from fastapi.testclient import TestClient
 @pytest.fixture(scope="module")
 def client(tmp_path_factory, monkeypatch_module):
     var = tmp_path_factory.mktemp("var")
-    from dashboard import paths
-    for name, sub in (("VAR", ""), ("LIVE_RULES", "rules"), ("DECISION_LOG", "decisions.jsonl"), ("DATASET", "dataset")):
-        monkeypatch_module.setattr(paths, name, var / sub if sub else var)
+    from conftest import point_paths_at
+    point_paths_at(monkeypatch_module, var)
     from dashboard.app import build
     with TestClient(build()) as c:
         yield c
