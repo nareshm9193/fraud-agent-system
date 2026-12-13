@@ -2,7 +2,7 @@
 
 One process serves three things:
   /                 the dashboard page (static files)
-  /api/...          dashboard API, plain-language answers for the two pages
+  /api/...          dashboard API for the three pages (decisions, case review, generator)
   /decision-api/... the real Decision API, unchanged (same endpoints as running it alone)
 
     fraud-dashboard            # http://localhost:8800
@@ -21,7 +21,8 @@ from fastapi.staticfiles import StaticFiles
 from decision_api.app import create_app
 from decision_api.settings import Settings
 
-from dashboard import __version__, paths
+from dashboard import __version__, paths, rule_editor
+from dashboard.cases import router as cases_router
 from dashboard.decision_tab import FEATURE_STORE
 from dashboard.decision_tab import router as decision_router
 from dashboard.generator_tab import router as generator_router
@@ -32,7 +33,10 @@ STATIC = Path(__file__).parent / "static"
 def build() -> FastAPI:
     paths.VAR.mkdir(parents=True, exist_ok=True)
     # The engine reads a working copy of the rules, so the "broken upload" demo never touches the repo.
-    shutil.copytree(paths.GOOD_RULES, paths.LIVE_RULES, dirs_exist_ok=True)
+    # Published edits survive a restart; the repo's rules are only copied in the first time.
+    if not (paths.LIVE_RULES / "manifest.json").exists():
+        shutil.copytree(paths.GOOD_RULES, paths.LIVE_RULES, dirs_exist_ok=True)
+    rule_editor.startup()
     decision_app = create_app(Settings(rules_dir=paths.LIVE_RULES, decision_log_path=paths.DECISION_LOG),
                               features=FEATURE_STORE)
 
@@ -46,6 +50,8 @@ def build() -> FastAPI:
     app.state.decision_app = decision_app
     app.include_router(decision_router)
     app.include_router(generator_router)
+    app.include_router(cases_router)
+    app.include_router(rule_editor.router)
     app.mount("/decision-api", decision_app)
     app.mount("/", StaticFiles(directory=STATIC, html=True), name="page")
     return app

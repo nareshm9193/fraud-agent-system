@@ -178,6 +178,11 @@ async def send(body: SendIn, request: Request) -> dict:
     df = STATE.tx[STATE.tx.is_fraud] if body.only_bad else STATE.tx
     if len(df) > body.count:
         df = df.sample(n=body.count, random_state=np.random.RandomState(7))
+    return await replay_frame(df, request)
+
+
+async def replay_frame(df: pd.DataFrame, request: Request) -> dict:
+    """Send these dataset rows through the real decision service, in time order."""
     service = request.app.state.decision_app.state.service
     counts = {"allow": 0, "review": 0, "block": 0}
     bad = caught = 0
@@ -193,3 +198,14 @@ async def send(body: SendIn, request: Request) -> dict:
             caught += resp.decision != "allow"
     return {"sent": int(len(df)), "answers": counts, "bad": bad, "caught": int(caught),
             "seconds": round(time.perf_counter() - t0, 2)}
+
+
+def sample_for_cases(legit: int) -> pd.DataFrame:
+    """Every fraudulent payment plus `legit` random legitimate ones (fixed seed, so it repeats)."""
+    _load_existing()
+    if STATE.tx is None:
+        raise HTTPException(409, "Generate a dataset first (Fraud Data Generator page).")
+    tx = STATE.tx
+    ok = tx[~tx.is_fraud]
+    ok = ok.sample(n=min(legit, len(ok)), random_state=np.random.RandomState(11))
+    return pd.concat([tx[tx.is_fraud], ok])

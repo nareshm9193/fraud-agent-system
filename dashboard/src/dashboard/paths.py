@@ -12,3 +12,5 @@ VAR = ROOT / "var"
 LIVE_RULES = VAR / "rules"  # the copy the engine reads; the "broken upload" demo writes here
 DECISION_LOG = VAR / "decisions.jsonl"
 DATASET = VAR / "dataset"
+RULE_VERSIONS = VAR / "rule-versions"  # every published rule set, so old decisions can still be explained
+RULE_HISTORY = VAR / "rule-history.jsonl"  # who published what, append-only

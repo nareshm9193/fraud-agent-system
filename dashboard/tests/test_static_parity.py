@@ -31,10 +31,9 @@ process.stdout.write(JSON.stringify(out));
 @pytest.fixture(scope="module")
 def client(tmp_path_factory):
     var = tmp_path_factory.mktemp("var")
-    from dashboard import paths
+    from conftest import point_paths_at
     mp = pytest.MonkeyPatch()
-    for name, sub in (("VAR", ""), ("LIVE_RULES", "rules"), ("DECISION_LOG", "decisions.jsonl"), ("DATASET", "dataset")):
-        mp.setattr(paths, name, var / sub if sub else var)
+    point_paths_at(mp, var)
     from dashboard.app import build
     with TestClient(build()) as c:
         yield c
