@@ -1,4 +1,9 @@
 .venv/
+var/
 __pycache__/
 .pytest_cache/
 .DS_Store
+*/logs/
+*/data/
+*/demo/out/
+site/

@@ -1,0 +1,13 @@
+# Fast world for tests and demos (~10k payments).
+seed: 7
+n_customers: 200
+n_merchants: 50
+n_payees: 150
+n_popular_payees: 3
+start: "2026-01-01"
+days: 30
+patterns:
+  card_testing:      {campaigns: 2}
+  account_takeover:  {victims: 4}
+  mule_ring:         {rings: 1}
+  app_scam:          {campaigns: 1, victims: [8, 10]}
