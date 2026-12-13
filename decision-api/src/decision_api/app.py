@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -27,6 +28,9 @@ def create_app(settings: Settings | None = None, features: FeatureProvider | Non
     rules = RulesEngine(settings.rules_dir)
     decision_log = DecisionLog(settings.decision_log_path, settings.log_queue_size)
     idem = IdempotencyCache(settings.idempotency_cache_size)
+    # event_id -> (fingerprint, future) for decisions still being made, so a retry that arrives
+    # while the first call is in flight waits for that answer instead of scoring the event again.
+    in_flight: dict[str, tuple[str, asyncio.Future]] = {}
     service = DecisionService(settings, rules, features or NotConfiguredFeatures(), model or NotConfiguredModel(), decision_log)
 
     @asynccontextmanager
@@ -47,16 +51,33 @@ def create_app(settings: Settings | None = None, features: FeatureProvider | Non
 
     @app.post("/v1/decisions", response_model=DecisionResponse)
     async def create_decision(event: PaymentEvent, request: Request) -> DecisionResponse:
-        fp = IdempotencyCache.fingerprint(await request.body())
+        fp = IdempotencyCache.fingerprint(event.model_dump(mode="json"))
+        conflict = HTTPException(409, f"event_id {event.event_id} was already used with a different payload")
         try:
             cached = idem.get(event.event_id, fp)
         except IdempotencyConflict:
-            raise HTTPException(409, f"event_id {event.event_id} was already used with a different payload")
+            raise conflict
         if cached is not None:
             return cached
-        response = await service.decide(event)
-        idem.put(event.event_id, fp, response)
-        return response
+        pending = in_flight.get(event.event_id)
+        if pending is not None:
+            if pending[0] != fp:
+                raise conflict
+            return await asyncio.shield(pending[1])
+        future: asyncio.Future = asyncio.get_running_loop().create_future()
+        in_flight[event.event_id] = (fp, future)
+        try:
+            response = await service.decide(event)
+            idem.put(event.event_id, fp, response)
+            future.set_result(response)
+            return response
+        except BaseException as exc:
+            if not future.done():
+                future.set_exception(exc)
+                future.exception()  # mark retrieved: no waiter is fine
+            raise
+        finally:
+            in_flight.pop(event.event_id, None)
 
     @app.post("/v1/decisions/{decision_id}/outcome", status_code=202, response_model=Accepted)
     async def record_outcome(decision_id: str, body: OutcomeIn) -> Accepted:

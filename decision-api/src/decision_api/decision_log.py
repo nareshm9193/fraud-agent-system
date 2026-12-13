@@ -35,6 +35,7 @@ class DecisionLog:
         self.written = 0
         self.spilled = 0
         self.write_errors = 0
+        self.last_error: str | None = None
         self._task: asyncio.Task | None = None
 
     async def start(self) -> None:
@@ -64,7 +65,7 @@ class DecisionLog:
     def _spill(self, record: dict[str, Any]) -> None:
         self.spilled += 1
         with open(self.spill_path, "ab") as f:
-            f.write(orjson.dumps(record) + b"\n")
+            f.write(_dumps(record) + b"\n")
 
     async def _run(self) -> None:
         while True:
@@ -75,13 +76,14 @@ class DecisionLog:
             try:
                 await asyncio.to_thread(self._append, batch)
                 self.written += len(batch)
-            except OSError:
+            except Exception as exc:  # noqa: BLE001 - the writer must outlive any bad batch
                 self.write_errors += 1
+                self.last_error = f"{type(exc).__name__}: {exc}"
                 log.exception("decision log write failed; spilling %d records", len(batch))
                 for rec in batch:
                     try:
                         self._spill(rec)
-                    except OSError:
+                    except Exception:  # noqa: BLE001
                         log.exception("spill failed; record lost: %s", rec.get("decision_id"))
             finally:
                 for _ in batch:
@@ -89,10 +91,15 @@ class DecisionLog:
 
     def _append(self, batch: list[dict[str, Any]]) -> None:
         with open(self.path, "ab") as f:
-            f.write(b"".join(orjson.dumps(r, option=orjson.OPT_NON_STR_KEYS) + b"\n" for r in batch))
+            f.write(b"".join(_dumps(r) + b"\n" for r in batch))
             f.flush()
             os.fsync(f.fileno())
 
     def status(self) -> dict[str, Any]:
         return {"path": str(self.path), "queued": self.queue.qsize(), "written": self.written,
-                "spilled": self.spilled, "write_errors": self.write_errors}
+                "spilled": self.spilled, "write_errors": self.write_errors, "last_error": self.last_error}
+
+
+def _dumps(record: dict[str, Any]) -> bytes:
+    # numpy scalars (e.g. from a feature provider) and anything else unexpected still serialise.
+    return orjson.dumps(record, default=str, option=orjson.OPT_NON_STR_KEYS | orjson.OPT_SERIALIZE_NUMPY)

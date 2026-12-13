@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 Channel = Literal["card_present", "card_not_present", "bank_transfer"]
 Action = Literal["allow", "review", "block"]
@@ -29,6 +29,14 @@ class PaymentEvent(BaseModel):
     merchant_id: str | None = None
     mcc: str | None = Field(default=None, pattern=r"^[0-9]{4}$")
     payee_id: str | None = None
+
+    @field_validator("event_time", "account_created_at")
+    @classmethod
+    def _naive_means_utc(cls, v: datetime | None) -> datetime | None:
+        # Timestamps without an offset are read as UTC, so naive and aware values can be compared.
+        if v is not None and v.tzinfo is None:
+            return v.replace(tzinfo=timezone.utc)
+        return v
 
     @model_validator(mode="after")
     def _channel_fields(self) -> "PaymentEvent":
