@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+import uuid
 from typing import Any
 
 import numpy as np
@@ -181,8 +182,9 @@ async def send(body: SendIn, request: Request) -> dict:
     counts = {"allow": 0, "review": 0, "block": 0}
     bad = caught = 0
     t0 = time.perf_counter()
+    run = uuid.uuid4().hex[:8]  # each replay gets its own event ids, even two in the same second
     for req, labels in iter_requests(df):
-        req["event_id"] = f"{req['event_id']}_{int(t0)}"
+        req["event_id"] = f"{req['event_id']}_{run}"
         resp = await service.decide(PaymentEvent.model_validate(req))
         counts[resp.decision] += 1
         TALLY.add(resp.decision, resp.latency_ms)

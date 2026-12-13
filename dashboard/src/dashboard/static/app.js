@@ -408,7 +408,7 @@ function mockCheck(body) {
   mock.lat.push(ms);
   const id = 'd_' + Date.now().toString(16) + Math.random().toString(16).slice(2, 8);
   const v = D.verdicts[res.decision];
-  const at = now.toTimeString().slice(0, 8);
+  const at = now.toISOString().slice(11, 19);
   mock.logs[id] = [{at, kind: 'decision', text: `Decision: ${v.label}`, tone: v.tone, detail: `ruleset ${D.rules.version} · ${msText(ms)} (in browser)`}];
   const country = D.examples.countries.find((c) => c.code === p.country);
   return {decision_id: id, txn: 1000 + Math.floor(Math.random() * 9000), decision: res.decision, ...v, reasons: res.reasons,
@@ -420,7 +420,7 @@ function mockCheck(body) {
 
 async function mockApi(path, body) {
   const D = window.STATIC_DATA;
-  const now = () => new Date().toTimeString().slice(0, 8);
+  const now = () => new Date().toISOString().slice(11, 19);
   let m;
   if (path === '/api/decision/examples') return D.examples;
   if (path === '/api/decision/check') return mockCheck(body);

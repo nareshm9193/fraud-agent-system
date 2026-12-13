@@ -7,6 +7,7 @@ decision log the HTTP API uses); nothing is simulated except the feature-store s
 
 from __future__ import annotations
 
+import asyncio
 import json
 import shutil
 import uuid
@@ -340,32 +341,39 @@ async def label(decision_id: str, body: LabelIn, request: Request) -> dict:
 
 @router.get("/{decision_id}/story")
 async def story(decision_id: str, request: Request) -> dict:
-    """Everything the append-only log knows about one payment, oldest first."""
+    """Everything the append-only log knows about one payment, oldest first (times in UTC)."""
     log = _log(request)
     await log.flush()
-    needle = decision_id.encode()
+    # The scan reads the whole file, so keep it off the event loop.
+    records = await asyncio.to_thread(_records_for, log.path, decision_id)
     events = []
-    if log.path.exists():
-        with open(log.path, "rb") as f:
-            for line in f:
-                if needle not in line:
-                    continue
-                rec = orjson.loads(line)
-                if rec.get("decision_id") != decision_id:
-                    continue
-                at = datetime.fromtimestamp(rec.get("logged_at", 0)).strftime("%H:%M:%S")
-                if rec["type"] == "decision":
-                    v = VERDICT[rec["decision"]]
-                    events.append({"at": at, "kind": "decision", "text": f"Decision: {v['label']}", "tone": v["tone"],
-                                   "detail": f"ruleset {rec['versions'].get('ruleset')} · {rec['latency_ms']} ms"})
-                elif rec["type"] == "outcome":
-                    events.append({"at": at, "kind": "outcome", "text": OUTCOME_WORDS[rec["status"]],
-                                   "tone": "red" if rec["status"] == "charged_back" else "blue", "detail": "payment outcome"})
-                elif rec["type"] == "label":
-                    fraud = rec["label"] == "fraud"
-                    events.append({"at": at, "kind": "label", "tone": "red" if fraud else "green",
-                                   "text": "Labelled fraud" if fraud else "Labelled legitimate", "detail": "analyst review"})
+    for rec in records:
+        at = datetime.fromtimestamp(rec.get("logged_at", 0), tz=timezone.utc).strftime("%H:%M:%S")
+        if rec["type"] == "decision":
+            v = VERDICT[rec["decision"]]
+            events.append({"at": at, "kind": "decision", "text": f"Decision: {v['label']}", "tone": v["tone"],
+                           "detail": f"ruleset {rec['versions'].get('ruleset')} \u00b7 {rec['latency_ms']} ms"})
+        elif rec["type"] == "outcome":
+            events.append({"at": at, "kind": "outcome", "text": OUTCOME_WORDS[rec["status"]],
+                           "tone": "red" if rec["status"] == "charged_back" else "blue", "detail": "payment outcome"})
+        elif rec["type"] == "label":
+            fraud = rec["label"] == "fraud"
+            events.append({"at": at, "kind": "label", "tone": "red" if fraud else "green",
+                           "text": "Labelled fraud" if fraud else "Labelled legitimate", "detail": "analyst review"})
     return {"decision_id": decision_id, "events": events}
+
+
+def _records_for(path, decision_id: str) -> list[dict]:
+    needle = decision_id.encode()
+    out = []
+    if path.exists():
+        with open(path, "rb") as f:
+            for line in f:
+                if needle in line:
+                    rec = orjson.loads(line)
+                    if rec.get("decision_id") == decision_id:
+                        out.append(rec)
+    return out
 
 
 @router.get("/rules")
