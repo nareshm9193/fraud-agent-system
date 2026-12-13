@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import zlib
 from dataclasses import dataclass, field
 from typing import Any
@@ -53,17 +55,29 @@ def generate(cfg: GeneratorConfig) -> Dataset:
     return Dataset(transactions=tx, accounts=accounts, config=cfg, summary=summarise(tx, accounts))
 
 
+def dataset_id(cfg: GeneratorConfig) -> str:
+    """Short, stable id for a config: the same config always gets the same id, a different seed
+    or setting gets a different one. Prefixed to event ids so two datasets never share an event_id
+    (the Decision API uses event_id as its idempotency key)."""
+    blob = json.dumps(cfg.to_dict(), sort_keys=True, default=str).encode()
+    return hashlib.sha256(blob).hexdigest()[:8]
+
+
 def _to_frame(rows: list[dict], cfg: GeneratorConfig) -> pd.DataFrame:
     df = pd.DataFrame(rows)
     df = df[(df["ts"] >= cfg.start_ts) & (df["ts"] < cfg.end_ts)]
     # Deterministic order: time, then a stable tiebreak on content.
     df = df.sort_values(["ts", "account_id", "channel", "amount"], kind="mergesort").reset_index(drop=True)
-    df.insert(0, "event_id", [f"evt_{i:09d}" for i in range(len(df))])
+    ds = dataset_id(cfg)
+    df.insert(0, "event_id", [f"evt_{ds}_{i:09d}" for i in range(len(df))])
     df["event_time"] = pd.to_datetime(df["ts"], unit="s", utc=True)
     df["account_created_at"] = pd.to_datetime(df["account_created_at"], unit="s", utc=True)
 
-    train_end = cfg.start_ts + int(cfg.days * cfg.split["train"]) * 86400
-    valid_end = train_end + int(cfg.days * cfg.split["valid"]) * 86400
+    # Whole days, rounded to nearest (not down) so short runs stay close to the configured fractions.
+    train_days = round(cfg.days * cfg.split["train"])
+    valid_days = min(round(cfg.days * cfg.split["valid"]), cfg.days - train_days)
+    train_end = cfg.start_ts + train_days * 86400
+    valid_end = train_end + valid_days * 86400
     df["split"] = np.select([df["ts"] < train_end, df["ts"] < valid_end], ["train", "valid"], "test")
     return df[list(REQUEST_FIELDS) + list(LABEL_FIELDS)]
 
